@@ -8,6 +8,7 @@ import RecapReport from "@/components/RecapReport";
 import { ActiveTab, Participant, Prize, WinnerRecord } from "@/types/doorprize";
 import {
   clearDoorprizeState,
+  clearImportedPrizeFiles,
   createInitialParticipants,
   getFreshInitialState,
   loadDoorprizeState,
@@ -17,6 +18,9 @@ import {
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("prep");
   const [hydrated, setHydrated] = useState<boolean>(false);
+  const [persistenceBlocked, setPersistenceBlocked] = useState<boolean>(false);
+  const [persistenceError, setPersistenceError] = useState<string | null>(null);
+  const [prepDashboardKey, setPrepDashboardKey] = useState<number>(0);
   const [participants, setParticipants] = useState<Participant[]>(() =>
     createInitialParticipants(77)
   );
@@ -24,19 +28,37 @@ export default function HomePage() {
   const [winners, setWinners] = useState<WinnerRecord[]>([]);
 
   useEffect(() => {
-    const saved = loadDoorprizeState();
-    if (saved) {
-      setParticipants(saved.participants);
-      setPrizes(saved.prizes);
-      setWinners(saved.winners);
+    try {
+      const saved = loadDoorprizeState();
+      if (saved) {
+        setParticipants(saved.participants);
+        setPrizes(saved.prizes);
+        setWinners(saved.winners);
+      }
+    } catch (error) {
+      setPersistenceBlocked(true);
+      setPersistenceError(
+        error instanceof Error
+          ? error.message
+          : "Data tersimpan tidak dapat dimuat. Reset data untuk memulai kembali."
+      );
+    } finally {
+      setHydrated(true);
     }
-    setHydrated(true);
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
-    saveDoorprizeState({ participants, prizes, winners });
-  }, [hydrated, participants, prizes, winners]);
+    if (!hydrated || persistenceBlocked) return;
+    try {
+      saveDoorprizeState({ participants, prizes, winners });
+    } catch (error) {
+      setPersistenceError(
+        error instanceof Error
+          ? `Perubahan belum tersimpan di browser: ${error.message}`
+          : "Perubahan belum tersimpan di browser."
+      );
+    }
+  }, [hydrated, participants, persistenceBlocked, prizes, winners]);
 
   const handleGenerateParticipants = (count: number) => {
     setParticipants(createInitialParticipants(count));
@@ -154,14 +176,34 @@ export default function HomePage() {
     );
   };
 
-  const handleResetAll = () => {
-    clearDoorprizeState();
-    const fresh = getFreshInitialState();
-    setParticipants(fresh.participants);
-    setPrizes(fresh.prizes);
-    setWinners(fresh.winners);
-    setActiveTab("prep");
+  const handleResetAll = async () => {
+    try {
+      await clearImportedPrizeFiles();
+      clearDoorprizeState();
+      const fresh = getFreshInitialState();
+      setParticipants(fresh.participants);
+      setPrizes(fresh.prizes);
+      setWinners(fresh.winners);
+      setPersistenceBlocked(false);
+      setPersistenceError(null);
+      setPrepDashboardKey((key) => key + 1);
+      setActiveTab("prep");
+    } catch (error) {
+      setPersistenceError(
+        error instanceof Error
+          ? `Gagal menghapus data browser: ${error.message}`
+          : "Gagal menghapus data browser."
+      );
+    }
   };
+
+  if (!hydrated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8F9FB] text-sm font-medium text-slate-500">
+        Memuat data tersimpan di browser...
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F8F9FB]">
@@ -170,9 +212,18 @@ export default function HomePage() {
         onSelectTab={setActiveTab}
         onResetAll={handleResetAll}
       />
+      {persistenceError && (
+        <p
+          role="alert"
+          className="fixed bottom-4 right-4 z-[100] max-w-md rounded-xl border border-rose-200 bg-white px-4 py-3 text-sm font-medium text-rose-700 shadow-lg"
+        >
+          {persistenceError}
+        </p>
+      )}
       <main className="mx-auto max-w-7xl px-6 py-8">
         {activeTab === "prep" && (
           <PrepDashboard
+            key={prepDashboardKey}
             participants={participants}
             prizes={prizes}
             onGenerateParticipants={handleGenerateParticipants}

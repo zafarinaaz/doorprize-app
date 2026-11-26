@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Users,
   CheckCircle2,
@@ -15,10 +15,17 @@ import {
   Star,
   ArrowRight,
   Check,
+  Download,
   X,
 } from "lucide-react";
 import { Participant, Prize } from "@/types/doorprize";
 import { parsePrizesFromFile } from "@/utils/fileParser";
+import {
+  getImportedPrizeFile,
+  ImportedPrizeFileInfo,
+  loadImportedPrizeFiles,
+  saveImportedPrizeFile,
+} from "@/utils/storage";
 
 interface PrepDashboardProps {
   participants: Participant[];
@@ -61,8 +68,30 @@ export default function PrepDashboard({
   const [editName, setEditName] = useState<string>("");
   const [editQty, setEditQty] = useState<string>("1");
   const [uploadStatus, setUploadStatus] = useState<string>("");
+  const [uploadedFiles, setUploadedFiles] = useState<ImportedPrizeFileInfo[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    loadImportedPrizeFiles()
+      .then((files) => {
+        if (active) setUploadedFiles(files);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setUploadStatus(
+            err instanceof Error
+              ? `File tersimpan tidak dapat dimuat: ${err.message}`
+              : "File tersimpan tidak dapat dimuat."
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const activeCount = participants.filter((p) => p.status === "active").length;
   const takenOutNumbers = participants
@@ -109,8 +138,12 @@ export default function PrepDashboard({
       if (imported.length === 0) {
         setUploadStatus("Tidak ada data hadiah valid ditemukan di file.");
       } else {
+        const savedFile = await saveImportedPrizeFile(file);
         onImportPrizes(imported);
-        setUploadStatus(`Berhasil mengimpor ${imported.length} item hadiah.`);
+        setUploadedFiles((prev) => [savedFile, ...prev]);
+        setUploadStatus(
+          `Berhasil mengimpor ${imported.length} item. File asli tersimpan di browser.`
+        );
       }
     } catch (err) {
       setUploadStatus(
@@ -120,6 +153,35 @@ export default function PrepDashboard({
       e.target.value = "";
     }
   };
+
+  const handleDownloadImportedFile = async (id: string) => {
+    try {
+      const file = await getImportedPrizeFile(id);
+      if (!file) {
+        throw new Error("File tidak ditemukan di penyimpanan browser.");
+      }
+
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = file.name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setUploadStatus(
+        err instanceof Error ? err.message : "Gagal mengunduh file tersimpan."
+      );
+    }
+  };
+
+  const formatFileSize = (size: number) =>
+    size < 1024
+      ? `${size} B`
+      : size < 1024 * 1024
+        ? `${(size / 1024).toFixed(1)} KB`
+        : `${(size / (1024 * 1024)).toFixed(1)} MB`;
 
   const filteredParticipants = participants.filter((p) => {
     const matchSearch =
@@ -451,6 +513,32 @@ export default function PrepDashboard({
                 <p className="text-[11px] font-medium text-[#5B4EE6]">
                   {uploadStatus}
                 </p>
+              )}
+              {uploadedFiles.length > 0 && (
+                <div className="space-y-1.5 border-t border-slate-200 pt-2">
+                  <p className="text-[11px] font-semibold text-slate-600">
+                    File asli tersimpan di browser
+                  </p>
+                  {uploadedFiles.map((file) => (
+                    <div
+                      key={file.id}
+                      className="flex items-center justify-between gap-3 rounded-lg bg-white px-2.5 py-2"
+                    >
+                      <p className="min-w-0 truncate text-[11px] text-slate-600" title={file.name}>
+                        {file.name} · {formatFileSize(file.size)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadImportedFile(file.id)}
+                        aria-label={`Unduh ${file.name}`}
+                        title="Unduh file asli"
+                        className="shrink-0 rounded-md p-1.5 text-[#5B4EE6] hover:bg-[#EEF0FF]"
+                      >
+                        <Download className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
 
